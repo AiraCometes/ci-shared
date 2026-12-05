@@ -1,0 +1,13 @@
+# The shared leak check for GitHub Actions. Most repositories call the reusable workflow
+# (.github/workflows/leaks.yml) instead, which checks the repository out with its whole history first.
+name: leak check
+description: Scan every commit of the checked-out repository for credentials with Betterleaks and leaks.toml.
+runs:
+  using: composite
+  steps:
+    - name: Install the leak check
+      shell: sh
+      run: sh "$GITHUB_ACTION_PATH/install.sh" "$RUNNER_TEMP/leaks"
+    - name: Scan the whole history
+      shell: sh
+      run: '"$RUNNER_TEMP/leaks/leaks-hook" history'

@@ -1,0 +1,108 @@
+# The leak check's rules: Betterleaks' defaults, plus the coding agents' credentials they miss.
+# The defaults catch GitHub tokens, 1Password service account tokens, OpenAI and AWS keys, and JWTs;
+# the rules below add Claude's and Google's OAuth tokens, the Context7 and Exa keys for MCP, the
+# prefix-less tokens in Codex, Antigravity, Claude Code, and Pi login files, and T3's session and
+# pairing tokens.
+# tests/leaks-rules.test.mjs scans generated values of each kind with this file (`mise run test`).
+# The format is gitleaks', which Betterleaks reads.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "anthropic-oauth-token"
+description = "Claude subscription OAuth access or refresh token (Claude Code, Pi, CLAUDE_CODE_OAUTH_TOKEN)"
+regex = '''\bsk-ant-o(?:at|rt)01-[A-Za-z0-9_\-]{80,}'''
+keywords = ["sk-ant-oat01-", "sk-ant-ort01-"]
+
+[[rules]]
+id = "google-oauth-access-token"
+description = "Google OAuth access token (Antigravity / Gemini login)"
+regex = '''\bya29\.[A-Za-z0-9_\-]{30,}'''
+keywords = ["ya29."]
+
+[[rules]]
+id = "google-oauth-refresh-token"
+description = "Google OAuth refresh token (Antigravity / Gemini login)"
+regex = '''\b1//0[A-Za-z0-9_\-]{40,}'''
+keywords = ["1//0"]
+
+[[rules]]
+id = "context7-api-key"
+description = "Context7 API key (Context7 MCP server)"
+regex = '''\bctx7sk-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b'''
+keywords = ["ctx7sk-"]
+
+# Exa's keys have no prefix (they look like UUIDs), so this rule needs the name the key is given:
+# the environment variable, the MCP server's x-api-key header, or its exaApiKey URL parameter.
+[[rules]]
+id = "exa-api-key"
+description = "Exa API key (Exa MCP server)"
+regex = '''(?i)(?:exa(?:search)?_api_key|x-api-key|exaapikey)["']?\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+secretGroup = 1
+keywords = ["exa_api_key", "exasearch_api_key", "x-api-key", "exaapikey"]
+
+# The agents' login files also hold tokens with no prefix to match, so these rules match the field
+# names those files use. The value is limited to token characters, so template code such as
+# "${...}" in tests is not matched.
+# Codex auth.json (refresh_token, personal_access_token, agent_private_key, Bedrock's
+# secret_access_key; openai/codex codex-rs/login/src/auth/storage.rs), Antigravity's token file
+# (access_token, refresh_token, id_token), and Claude Code's .credentials.json, whose mcpOAuth
+# entries hold each MCP server's tokens (accessToken, refreshToken).
+[[rules]]
+id = "agent-credential-field"
+description = "Token in an agent login file (Codex auth.json, Antigravity, Claude Code .credentials.json)"
+regex = '''"(?:access_token|refresh_token|id_token|personal_access_token|agent_private_key|secret_access_key|accessToken|refreshToken)"\s*:\s*"([A-Za-z0-9_\-.+/=:;~]{16,})"'''
+secretGroup = 1
+keywords = ["access_token", "refresh_token", "id_token", "private_key", "secret_access_key", "accesstoken", "refreshtoken"]
+
+# Codex personal access tokens start with "at-" (codex-rs/login/src/auth/access_token.rs); the prefix
+# is too short to match alone, so this rule needs the environment variable.
+[[rules]]
+id = "codex-access-token"
+description = "Codex personal access token (CODEX_ACCESS_TOKEN)"
+regex = '''CODEX_ACCESS_TOKEN["']?\s*[:=]\s*["']?(at-[A-Za-z0-9_\-.]{16,})'''
+secretGroup = 1
+keywords = ["codex_access_token"]
+
+# Pi's auth.json stores {"type": "oauth", "access", "refresh", "expires"} or {"type": "api_key", "key"}
+# per provider (earendil-works/pi packages/coding-agent/src/core/auth-storage.ts). xAI, Kimi, Meta, and
+# Radius issue opaque tokens, so these rules match the entry, not the token.
+[[rules]]
+id = "pi-oauth-credential"
+description = "Pi OAuth credential (auth.json)"
+regex = '''"type"\s*:\s*"oauth"[^{}]*?"(?:access|refresh)"\s*:\s*"([A-Za-z0-9_\-.+/=:;~]{16,})"'''
+secretGroup = 1
+keywords = ["oauth"]
+
+[[rules]]
+id = "pi-api-key-credential"
+description = "Pi API key credential (auth.json)"
+regex = '''"type"\s*:\s*"api_key"[^{}]*?"key"\s*:\s*"([A-Za-z0-9_\-.+/=:;~]{16,})"'''
+secretGroup = 1
+keywords = ["api_key"]
+
+# T3 bearer sessions (`t3 auth session issue`) are base64url JSON claims and an HMAC-SHA256 signature
+# (pingdotgg/t3code apps/server/src/auth/SessionStore.ts): two parts, so the default jwt rule misses them.
+[[rules]]
+id = "t3-session-token"
+description = "T3 Code bearer session token"
+regex = '''\b(eyJ[A-Za-z0-9_\-]{20,}\.[A-Za-z0-9_\-]{43})(?:[^A-Za-z0-9_.\-]|$)'''
+secretGroup = 1
+keywords = ["eyj"]
+
+# T3 pairing links carry a one-time code of 12 characters (packages/contracts/src/auth.ts).
+[[rules]]
+id = "t3-pairing-token"
+description = "T3 Code pairing link"
+regex = '''(?i)/pair#token=([23456789A-HJ-NP-Z]{12})\b'''
+secretGroup = 1
+keywords = ["pair#token="]
+
+# Betterleaks' generic-password rule reads `"1password" = "latest"` in a mise config as a password.
+# A version selector is never a credential.
+[[allowlists]]
+description = "Version selectors in tool configs"
+targetRules = ["generic-password"]
+regexTarget = "secret"
+regexes = ['''^latest$''']

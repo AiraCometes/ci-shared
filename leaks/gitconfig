@@ -1,0 +1,13 @@
+# The leak check's hooks. install.sh puts this file next to leaks-hook, with the paths below set to
+# that folder, and includes it from the system gitconfig: every repository on the machine then runs
+# the check before each commit, on each commit message, and before each push. These hooks come from
+# config, so a repository's core.hooksPath or its own hook manager does not replace them.
+[hook "leaks-pre-commit"]
+	command = /usr/local/libexec/leaks-hook/leaks-hook pre-commit
+	event = pre-commit
+[hook "leaks-commit-msg"]
+	command = /usr/local/libexec/leaks-hook/leaks-hook commit-msg
+	event = commit-msg
+[hook "leaks-pre-push"]
+	command = /usr/local/libexec/leaks-hook/leaks-hook pre-push
+	event = pre-push

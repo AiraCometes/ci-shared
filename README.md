@@ -56,7 +56,7 @@ sudo leaks/install.sh /usr/local/libexec/leaks-hook /etc/gitconfig
 
 ### パブリックリポジトリ
 
-手元のフックに加えて、GitHub の push protection と、汎用パターン（秘密鍵や接続文字列）の検出を有効にする。GitHub は、届いたコミットを受け入れる前に調べる（`git push`、画面からのコミット、REST API の contents と blobs）。ただし調べるのは GitHub が知っている種類の鍵だけで、エージェントのログインファイルのトークンや Exa・Context7 のキーは入っていない。また、Contents の書き込み権限があれば、API で止めを外せる。
+手元のフックに加えて、GitHub の push protection を有効にしておく。個人アカウントのリポジトリでは、汎用パターン（秘密鍵や接続文字列）の検出と自分で足すパターンは使えない（設定の画面に出ず、API で有効にしても無効のまま）。GitHub は、届いたコミットを受け入れる前に調べる（`git push`、画面からのコミット、REST API の contents と blobs）。ただし調べるのは GitHub が知っている種類の鍵だけで、エージェントのログインファイルのトークンや Exa・Context7 のキーは入っていない。また、Contents の書き込み権限があれば、API で止めを外せる。
 
 ### 見つかったとき
 

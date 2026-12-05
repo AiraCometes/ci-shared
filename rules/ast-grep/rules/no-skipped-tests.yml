@@ -1,0 +1,257 @@
+# テストを飛ばす・絞り込む書き方を止める（AiraCometes/agent-runtime の agents/AGENTS.md「テストを消す、弱める、飛ばすのは禁止」、決定 0005）。
+# 原本は AiraCometes/ci-shared の rules/。各リポジトリはここから写す。変えるときは、ここを変えてから全部の写しを同じに変える。
+# message は引用符で囲む（囲まないと、YAML では「 #」から後ろがコメントになり、#[ignore] の所で切れる）。
+id: no-skipped-tests-js
+language: Tsx
+severity: error
+message: 'テストを skip・only・todo にしない。失敗するなら実装を直す'
+rule:
+  any:
+    # 呼び出しだけでなく、.skip・.only・.todo を参照しただけでも止める（test.skip.each([...])(...) など）
+    - pattern: $T.skip
+    - pattern: $T.only
+    - pattern: $T.todo
+    # test?.skip(...) のような ?. の書き方も同じ
+    - pattern: $T?.skip
+    - pattern: $T?.only
+    - pattern: $T?.todo
+    - pattern: $T.skipIf($$$)($$$)
+    # xit・頭に x を付けた describe・xtest のように、外す書き方も止める。
+    # typos がその名前を綴りの誤りと見るので、名前をそのまま書かず正規表現で表す
+    - pattern: $X($$$)
+constraints:
+  T:
+    # test.concurrent.skip・describe.sequential.only・test.describe.skip のように間に修飾が入っても止める
+    regex: ^(it|test|describe|suite|bench)(\.\w+)*$
+  X:
+    regex: ^x(it|describe|test)$
+---
+# テストの枠組みを別名で読む書き方そのものを止める（別名の先を追わなくても、skip の pattern が全部に効く）。
+# 対象の枠組みは vitest・@jest/globals・bun:test・node:test・@playwright/test・mocha。
+id: no-aliased-test-framework-js
+language: Tsx
+severity: error
+message: 'テストの枠組みは決まった名前で読む（別名を付けない）。別名の先に skip を隠さない'
+rule:
+  any:
+    # import { it as spec } from "vitest"（1つでも別名があれば、その import ごと止める）
+    - all:
+        - kind: import_statement
+        - has:
+            field: source
+            regex: ^["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']$
+        - has:
+            stopBy: end
+            kind: import_specifier
+            has:
+              kind: identifier
+              field: alias
+    # import * as v from "vitest"
+    - all:
+        - kind: import_statement
+        - has:
+            field: source
+            regex: ^["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']$
+        - has:
+            stopBy: end
+            kind: namespace_import
+    # require("vitest")・const { it: spec } = require(...)・await import("vitest")
+    - pattern: require($M)
+    - pattern: import($M)
+    # export { test as t } from "vitest"・export * from "vitest"（別のファイルを経て別名で読めるので、枠組みの再 export は全部止める）
+    - kind: export_statement
+      has:
+        field: source
+        regex: ^["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']$
+    # 決まった名前を変数に写す形は、枠組みを import しているファイルだけで止める（import しないファイルの it・suite などは
+    # 関係ない変数。import しないテストのファイルは下の no-aliased-test-framework-js-globals が見る）
+    - all:
+        - matches: copy-of-test-name
+        - inside:
+            kind: program
+            stopBy: end
+            matches: imports-test-framework
+    # test["skip"]・test?.["skip"]・test[`skip`] のような角括弧の書き方
+    - kind: subscript_expression
+      all:
+        - has:
+            field: object
+            regex: ^(it|test|describe|suite|bench)(\??\.\w+)*$
+        - has:
+            field: index
+            regex: ^["'`](skip|skipIf|only|todo)["'`]$
+constraints:
+  M:
+    regex: ^["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']$
+utils:
+  # 下の no-aliased-test-framework-js-globals と同じもの（YAML の anchor は別の文書から使えないので、両方に書く）
+  # const t = test・const { skip } = test・const d = test.describe・let t; t = test。括弧・as・satisfies・! を付けても同じ
+  copy-of-test-name:
+    any:
+      - kind: variable_declarator
+        has:
+          field: value
+          regex: &copied ^\(*\s*(it|test|describe|suite|bench)(\??\.\w+)*\s*(!|\s(as|satisfies)\s[^()]*)?\s*\)*$
+      - kind: assignment_expression
+        has:
+          field: right
+          regex: *copied
+  # 枠組みを import・require するファイル（別名の無い import { test } from "vitest" も）
+  imports-test-framework:
+    has:
+      stopBy: end
+      any:
+        - kind: import_statement
+          has:
+            field: source
+            regex: ^["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']$
+        - kind: call_expression
+          all:
+            - has:
+                field: function
+                regex: ^(require|import)$
+            - has:
+                field: arguments
+                regex: ^\(\s*["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']\s*\)$
+---
+# vitest の globals のように、枠組みを import しないで使うテストのファイルでは、決まった名前を変数に写す形を止める
+# （import するファイルは no-aliased-test-framework-js が見るので、ここでは数えない）
+id: no-aliased-test-framework-js-globals
+language: Tsx
+severity: error
+message: 'テストの枠組みは決まった名前で読む（別名を付けない）。別名の先に skip を隠さない'
+files:
+  - "**/*.test.*"
+  - "**/*.spec.*"
+  - "**/__tests__/**"
+utils:
+  # 上の no-aliased-test-framework-js と同じもの（YAML の anchor は別の文書から使えないので、両方に書く）
+  # const t = test・const { skip } = test・const d = test.describe・let t; t = test。括弧・as・satisfies・! を付けても同じ
+  copy-of-test-name:
+    any:
+      - kind: variable_declarator
+        has:
+          field: value
+          regex: &copied ^\(*\s*(it|test|describe|suite|bench)(\??\.\w+)*\s*(!|\s(as|satisfies)\s[^()]*)?\s*\)*$
+      - kind: assignment_expression
+        has:
+          field: right
+          regex: *copied
+  # 枠組みを import・require するファイル（別名の無い import { test } from "vitest" も）
+  imports-test-framework:
+    has:
+      stopBy: end
+      any:
+        - kind: import_statement
+          has:
+            field: source
+            regex: ^["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']$
+        - kind: call_expression
+          all:
+            - has:
+                field: function
+                regex: ^(require|import)$
+            - has:
+                field: arguments
+                regex: ^\(\s*["'](vitest|@jest/globals|bun:test|node:test|@playwright/test|mocha)["']\s*\)$
+rule:
+  matches: copy-of-test-name
+  not:
+    inside:
+      kind: program
+      stopBy: end
+      matches: imports-test-framework
+---
+id: no-skipped-tests-py
+language: Python
+severity: error
+message: 'テストを skip・xfail にしない。失敗するなら実装を直す（要るものが無いときに飛ばすのは conftest.py の1か所だけ）'
+# 要るもの（FFmpeg など）が無いときに飛ばす判定は conftest.py に1つにまとめ、テストは印（@pytest.mark.requires_ffmpeg など）を
+# 付けるだけにする（KoeScribe）。conftest.py の変更は、PR で本人が確かめる
+ignores:
+  - "**/conftest.py"
+rule:
+  any:
+    - pattern: pytest.mark.skip
+    - pattern: pytest.mark.skipif
+    - pattern: pytest.mark.xfail
+    - pattern: pytest.skip($$$)
+    # 入っていないモジュールでテストごと飛ばす（skip と同じ）
+    - pattern: pytest.importorskip($$$)
+    - pattern: unittest.skip($$$)
+    - pattern: unittest.skipIf($$$)
+    - pattern: unittest.skipUnless($$$)
+    - pattern: unittest.expectedFailure
+    # 呼び出しで飛ばす・失敗扱いにする（pytest.mark.xfail と同じ）
+    - pattern: pytest.xfail($$$)
+    - pattern: $SELF.skipTest($$$)
+    - pattern: raise unittest.SkipTest($$$)
+    - pattern: raise SkipTest($$$)
+---
+# テストの枠組みを別名で読む書き方そのものを止める（別名の先を追わなくても、skip の pattern が全部に効く）。
+id: no-aliased-test-framework-py
+language: Python
+severity: error
+message: 'テストの枠組みは決まった名前で読む（別名を付けない）。別名の先に skip を隠さない'
+# conftest.py を見ないのは skip の規則と同じ（要るものが無いときに飛ばす唯一の場所）
+ignores:
+  - "**/conftest.py"
+rule:
+  any:
+    # import pytest as X・import unittest as X・import _pytest（同じ行に複数の import があっても、as の有無を問わず）
+    - kind: import_statement
+      any:
+        - has:
+            stopBy: end
+            kind: aliased_import
+            has:
+              stopBy: end
+              kind: dotted_name
+              # unittest の下は、skip の実体の unittest.case だけ（import unittest.mock as m は通す）
+              regex: ^(pytest(\.\w+)*|unittest|unittest\.case)$
+        - has:
+            stopBy: end
+            kind: dotted_name
+            regex: ^(_pytest(\.\w+)*|unittest\.case)$
+    # from pytest import mark だけでなく fixture・raises も含めて全部止める
+    - pattern: from pytest import $$$
+    - pattern: from _pytest import $$$
+    # skip の実体のモジュール（from unittest.case import skip で、unittest からの import を止めても抜けられる）
+    - pattern: from unittest.case import $$$
+    # from unittest import skip / skipIf / skipUnless / expectedFailure / SkipTest。
+    # TestCase・mock は通す。位置・括弧・as の有無を問わず、その名前があれば止める
+    - kind: import_from_statement
+      all:
+        - has:
+            field: module_name
+            regex: ^unittest$
+        - has:
+            stopBy: end
+            any:
+              - kind: dotted_name
+                regex: ^(skip|skipIf|skipUnless|expectedFailure|SkipTest)$
+              - kind: aliased_import
+                has:
+                  stopBy: end
+                  kind: dotted_name
+                  regex: ^(skip|skipIf|skipUnless|expectedFailure|SkipTest)$
+    # m = pytest.mark・p = pytest・u = unittest（型を書いた代入、括弧で囲んだ代入も同じ）。
+    # s = pytest.skip・s = unittest.skip のように、skip の関数そのものを写す形も（pytest.mark.skip・unittest.expectedFailure は
+    # no-skipped-tests-py が止める）
+    - kind: assignment
+      has:
+        field: right
+        regex: ^[(\s]*(pytest|pytest\.mark|unittest|pytest\.(skip|xfail|importorskip)|unittest\.(skip|skipIf|skipUnless|SkipTest))[)\s]*$
+---
+id: no-skipped-tests-rs
+language: Rust
+severity: error
+message: 'テストを #[ignore]・cfg_attr(…, ignore)・いつも偽の cfg で外さない。失敗するなら実装を直す'
+rule:
+  kind: attribute_item
+  any:
+    - regex: ^#\[\s*ignore\b
+    # 条件つきの ignore（#[cfg_attr(miri, ignore)] など）
+    - regex: ^#\[\s*cfg_attr\s*\(.*\bignore\b
+    # いつも偽の cfg でテストごと消す（any() は偽、not(all()) も偽、Rust 1.88 からは false も書ける）
+    - regex: ^#\[\s*cfg\s*\(\s*(any\s*\(\s*\)|not\s*\(\s*all\s*\(\s*\)\s*\)|false)\s*\)

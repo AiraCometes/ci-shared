@@ -1,0 +1,17 @@
+id: no-skipped-tests-js
+valid:
+  - test("adds", () => {})
+  - describe("math", () => { it("adds", () => {}) })
+  - test.each([1, 2])("adds %i", () => {})
+  - const skip = true
+invalid:
+  - test.skip("adds", () => {})
+  - it.only("adds", () => {})
+  - describe.todo("math")
+  - test.concurrent.skip("adds", () => {})
+  - test.describe.only("math", () => {})
+  - test.skip.each([1])("adds", () => {})
+  - test?.skip("adds", () => {})
+  - test.skipIf(process.env.CI)("adds", () => {})
+  - xit("adds", () => {})
+  - xdescribe("math", () => {})

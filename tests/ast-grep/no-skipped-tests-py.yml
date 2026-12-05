@@ -1,0 +1,30 @@
+id: no-skipped-tests-py
+valid:
+  - |
+    def test_adds():
+        assert 1 + 1 == 2
+  - |
+    @pytest.mark.requires_ffmpeg
+    def test_encodes():
+        pass
+invalid:
+  - |
+    @pytest.mark.skip(reason="later")
+    def test_adds():
+        pass
+  - |
+    @pytest.mark.skipif(True, reason="later")
+    def test_adds():
+        pass
+  - |
+    @pytest.mark.xfail
+    def test_adds():
+        pass
+  - pytest.skip("later")
+  - pytest.importorskip("numpy")
+  - |
+    @unittest.skip("later")
+    def test_adds(self):
+        pass
+  - self.skipTest("later")
+  - raise unittest.SkipTest("later")

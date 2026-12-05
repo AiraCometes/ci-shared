@@ -240,3 +240,17 @@ test(
     assertStopped(history(repo));
   }),
 );
+
+test(
+  "a push of several refs stops when any of them carries a secret",
+  withRepo(({ git, write, remoteHas, commitUnchecked }) => {
+    git("switch", "-q", "-c", "leaky");
+    write("settings.txt", `GH_TOKEN=${token()}\n`);
+    git("add", "settings.txt");
+    assert.equal(commitUnchecked("settings").status, 0);
+    git("switch", "-q", "main");
+    // Git lists the refs in the order given: the leaky one first, then a clean one.
+    assertStopped(git("push", "-q", "origin", "leaky", "main"));
+    assert.ok(!remoteHas("refs/heads/leaky"));
+  }),
+);

@@ -48,7 +48,7 @@ if [[ ${CI_CACHE:-} == off ]]; then
 fi
 body+="
 
-この Issue は woodpecker-config の notify.sh が作りました。直したら閉じてください。"
+この Issue は ci-shared の notify.sh が作りました。直したら閉じてください。"
 
 # The token goes in a headers file only this process can read, so it is on neither the command line nor the log
 headers=$(mktemp)

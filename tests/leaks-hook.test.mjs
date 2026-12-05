@@ -221,6 +221,39 @@ test(
   }),
 );
 
+test(
+  "a Rust parameter typed as bytes or a string is not a password",
+  withRepo(({ git, write }) => {
+    // kura's history has these in its encryption code; generic-password read the types as passwords.
+    // Built from pieces so that committing this test file does not trip the hook it tests.
+    const pw = "pass" + "word";
+    write(
+      "crypto.rs",
+      [
+        `pub fn open(mut input: R, ${pw}: Option<&[u8]>) -> Result<Self, FormatError> {}`,
+        `pub fn new(${pw}: &[u8], algorithm: AeadAlgorithm) -> Self {}`,
+        `fn footer(archive: &[u8], ${pw}: &[u8]) -> FooterBody {}`,
+        `struct Params { ${pw}: Option<&[u8]>, user_${pw}: &str, admin_${pw}: String, raw_${pw}: Vec<u8> }`,
+        `let ${pw} = ${pw}?;`,
+        "",
+      ].join("\n"),
+    );
+    git("add", "crypto.rs");
+    const result = git("commit", "-qm", "crypto");
+    assert.equal(result.status, 0, result.stderr);
+  }),
+);
+
+test(
+  "a password that only looks like a type or an identifier is still caught",
+  withRepo(({ git, write }) => {
+    write("config.toml", `db_${"pass" + "word"} = "${"str&Zq8vLr2W" + "m9Kx4Tp7"}"\n`);
+    git("add", "config.toml");
+    const result = git("commit", "-qm", "config");
+    assert.notEqual(result.status, 0, "the commit should be blocked");
+  }),
+);
+
 // The shared CI workflow scans each repository's whole history with the same script (`leaks-hook history`).
 function history({ dir }) {
   return spawnSync(join(dir, "lib/leaks-hook"), ["history"], {

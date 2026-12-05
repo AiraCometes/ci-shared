@@ -1,0 +1,13 @@
+id: no-aliased-test-framework-py
+valid:
+  - import pytest
+  - import unittest
+  - from unittest import TestCase, mock
+  - import unittest.mock as m
+invalid:
+  - import pytest as pt
+  - from pytest import mark
+  - from unittest import skip
+  - from unittest.case import skip
+  - m = pytest.mark
+  - s = unittest.skip

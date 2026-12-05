@@ -1,0 +1,29 @@
+id: no-skipped-tests-rs
+valid:
+  - |
+    #[test]
+    fn adds() {}
+  - |
+    #[cfg(test)]
+    mod tests {}
+invalid:
+  - |
+    #[test]
+    #[ignore]
+    fn adds() {}
+  - |
+    #[test]
+    #[ignore = "slow"]
+    fn adds() {}
+  - |
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn adds() {}
+  - |
+    #[cfg(any())]
+    #[test]
+    fn adds() {}
+  - |
+    #[cfg(not(all()))]
+    #[test]
+    fn adds() {}

@@ -1,10 +1,11 @@
 # ci-shared
 
-AiraCometes のリポジトリが共通で使う、漏れの検査と CI の部品。元の名前は woodpecker-config で、古い名前の URL もそのまま読める。
+AiraCometes のリポジトリが共通で使う、漏れの検査・コードの決まり・CI の部品。元の名前は woodpecker-config で、古い名前の URL もそのまま読める。
 
 | ファイル | 使う所 | すること |
 | --- | --- | --- |
 | `leaks/` | 各 WSL ディストロ、GitHub Actions | 鍵がコミット・push・履歴に入っていないかを調べる |
+| `rules/` | 各リポジトリ（写す） | テストを飛ばす書き方を止める ast-grep の規則の原本 |
 | `cache.sh` | Woodpecker の step | 依存とツールのキャッシュ |
 | `notify.sh` | Woodpecker の step | 夜の cron が落ちたら、そのリポジトリに Issue を作る |
 | `ci-times.sh` | 手元 | パイプラインの段ごとの時間、エージェントを待った時間、その間に流れたほかのリポジトリ |
@@ -66,6 +67,44 @@ sudo leaks/install.sh /usr/local/libexec/leaks-hook /etc/gitconfig
 ### 版を上げる
 
 Betterleaks の版と sha256 は `leaks/install.sh` に、テストで使う版は `mise.toml` に書く（ずれるとテストが落ちる）。sha256 はリリースの `checksums.txt` から取る。
+
+## rules/
+
+全リポジトリで同じにするコードの決まり（agent-runtime の決定 0005）の原本。決まりは3つある。
+
+- **綴り**: typos。
+- **テストを飛ばさない**: `rules/ast-grep/rules/no-skipped-tests.yml` の ast-grep の規則（JS・TS・Python・Rust の skip・only・todo・ignore と、枠組みを別名で読む書き方）。
+- **`ast-grep-ignore` を書かない**: 同じ行の skip の検出を消せてしまい、ast-grep 自身では止められない（コメントを見る規則もそのコメントで黙る）ので、rg で探す。
+
+規則を変えるときは、ここを変えてテスト（`tests/ast-grep/`）を足し、それから全部の写しを同じに変える。写しは雛形（rust-template）にも、ほかの各リポジトリにもある。どのリポジトリが写しを持つかは knowledge の `shared/current/ownership-map.md` に書く。
+
+### 写し方
+
+1. `rules/` の中身（`sgconfig.yml` と `ast-grep/`）を、リポジトリの根にそのまま写す。中身を変えない（差分は `diff -r` で見る）。
+2. `mise.toml` の `[tools]` に `ast-grep = "0.51.3"`・`typos`・`ripgrep` を入れる（ast-grep の版はここの `mise.toml` と同じにする）。
+3. `hk.pkl` に次の3つの step を足し、`pre-commit` と `check` の両方に入れる。`glob` はリポジトリの言語に合わせて絞ってよい。
+
+   ```pkl
+   local typos = new Step {
+     types = List("text")
+     // Check only: `typos -w` also rewrites identifiers, which can break references in other files.
+     check = "typos --force-exclude {{files}}"
+   }
+
+   local astGrep = new Step {
+     glob = List("**/*.py", "**/*.pyi", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.jsx", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.tsx", "**/*.rs")
+     check = "ast-grep scan -- {{files}}"
+   }
+
+   local noAstGrepIgnore = new Step {
+     glob = astGrep.glob
+     check = #"rg -n -H -- ast-grep-ignore {{files}}; s=$?; [ "$s" -ne 0 ] || echo "Do not write ast-grep-ignore: it switches off the shared rules"; [ "$s" -eq 1 ]"#
+     // hk's default shell sets errexit, which would stop at rg's exit 1 before it is read.
+     shell = "sh -c"
+   }
+   ```
+
+4. `hk check --all` を流し、引っかかった所を直す（規則のほうを弱めない）。CI では `hk check --all` を必須のチェックにする。
 
 ## cache.sh
 
@@ -204,5 +243,5 @@ woodpecker-cli は今いるフォルダーの `.env` を読もうとするので
 ```bash
 shellcheck -S warning cache.sh notify.sh ci-times.sh tests/*.bats leaks/leaks-hook leaks/install.sh
 bats tests
-mise run test  # leaks/（Betterleaks をダウンロードするので、ネットワークが要る）
+mise run test  # leaks/ と rules/（Betterleaks と ast-grep をダウンロードするので、ネットワークが要る）
 ```

@@ -1,0 +1,13 @@
+id: no-aliased-test-framework-js-globals
+valid:
+  - test("adds", () => {})
+  - import { test } from "vitest"; const t = test
+  - const { it } = require("node:test"); const s = it
+  - const total = testCount
+invalid:
+  - const t = test
+  - const { skip } = test
+  - const d = test.describe
+  - let t; t = test
+  - const t = (test as any)
+  - const s = suite!

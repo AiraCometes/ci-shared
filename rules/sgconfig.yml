@@ -1,0 +1,7 @@
+# ast-grep の設定（決定 0005 の共通ルール）。hk の ast-grep の step と CI が使う。
+# 原本は AiraCometes/ci-shared の rules/。各リポジトリはここから写す。
+ruleDirs:
+  - ast-grep/rules
+# JS・TS は1つのルールで見るため、全部 Tsx として読む（<T>x の型キャストだけは読めない）。
+languageGlobs:
+  tsx: ["*.ts", "*.mts", "*.cts", "*.tsx", "*.js", "*.mjs", "*.cjs", "*.jsx"]

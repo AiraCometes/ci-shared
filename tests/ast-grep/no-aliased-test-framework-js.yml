@@ -1,0 +1,13 @@
+id: no-aliased-test-framework-js
+valid:
+  - import { test, expect } from "vitest"
+  - import { describe, it } from "node:test"
+  - import { readFile } from "node:fs"
+invalid:
+  - import { it as spec } from "vitest"
+  - import * as v from "vitest"
+  - const { it } = require("node:test")
+  - export { test as t } from "vitest"
+  - export * from "@jest/globals"
+  - import { test } from "vitest"; const t = test
+  - import { test } from "vitest"; test["skip"]("x", () => {})

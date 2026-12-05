@@ -254,3 +254,73 @@ test(
     assert.ok(!remoteHas("refs/heads/leaky"));
   }),
 );
+
+test(
+  "a secret in an annotated tag's message stops the push",
+  withRepo(({ git, remoteHas }) => {
+    assert.equal(git("push", "-q", "origin", "main").status, 0);
+    assert.equal(git("tag", "-a", "v1", "-m", `release notes: GH_TOKEN=${token()}`).status, 0);
+    assertStopped(git("push", "-q", "origin", "v1"));
+    assert.ok(!remoteHas("refs/tags/v1"));
+  }),
+);
+
+test(
+  "the history scan finds a secret in an annotated tag's message",
+  withRepo((repo) => {
+    assert.equal(repo.git("tag", "-a", "v1", "-m", `release notes: GH_TOKEN=${token()}`).status, 0);
+    assertStopped(history(repo));
+  }),
+);
+
+test(
+  "a new branch is scanned in full, even where a stale remote-tracking ref already holds its commits",
+  withRepo(({ dir, git, write, remoteHas, commitUnchecked }) => {
+    // The secret reached the remote once and was removed there (a rewrite on GitHub), but this
+    // repository has not pruned origin/leaky, which still points at it.
+    git("switch", "-q", "-c", "leaky");
+    write("settings.txt", `GH_TOKEN=${token()}\n`);
+    git("add", "settings.txt");
+    assert.equal(commitUnchecked("settings").status, 0);
+    assert.equal(git("-c", "hook.leaks-pre-push.enabled=false", "push", "-q", "origin", "leaky").status, 0);
+    execFileSync("git", ["update-ref", "-d", "refs/heads/leaky"], { cwd: join(dir, "remote.git") });
+    assert.ok(git("rev-parse", "--verify", "-q", "refs/remotes/origin/leaky").stdout.trim());
+    assertStopped(git("push", "-q", "origin", "leaky:refs/heads/recovered"));
+    assert.ok(!remoteHas("refs/heads/recovered"));
+  }),
+);
+
+// When Git cannot produce what is to be scanned, the check fails instead of scanning nothing.
+function hook(dir, cwd, args, input) {
+  return spawnSync(join(dir, "lib/leaks-hook"), args, {
+    cwd,
+    input,
+    env: { ...process.env, GIT_CONFIG_SYSTEM: join(dir, "gitconfig"), GIT_CONFIG_GLOBAL: "/dev/null" },
+    encoding: "utf8",
+  });
+}
+
+test(
+  "the push check fails when Git cannot list the pushed commits",
+  withRepo(({ dir }) => {
+    const missing = "1".repeat(40);
+    const result = hook(dir, join(dir, "work"), ["pre-push", "origin", join(dir, "remote.git")], `refs/heads/x ${missing} refs/heads/x ${"0".repeat(40)}\n`);
+    assert.notEqual(result.status, 0, result.stderr);
+  }),
+);
+
+test(
+  "the history scan fails outside a repository",
+  withRepo(({ dir }) => {
+    const result = hook(dir, dir, ["history"]);
+    assert.notEqual(result.status, 0, result.stderr);
+  }),
+);
+
+test(
+  "the commit check fails when Git cannot show the staged changes",
+  withRepo(({ dir }) => {
+    const result = hook(dir, dir, ["pre-commit"]);
+    assert.notEqual(result.status, 0, result.stderr);
+  }),
+);

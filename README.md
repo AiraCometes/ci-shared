@@ -30,13 +30,38 @@ sudo leaks/install.sh /usr/local/libexec/leaks-hook /etc/gitconfig
 
 ### 使い方（GitHub Actions）
 
-各リポジトリの workflow に、次のジョブを足す。毎回このリポジトリの main を使うので、規則と Betterleaks はいつも最新になる。
+各リポジトリに2つ足す。どちらも毎回このリポジトリの main を使うので、規則と Betterleaks はいつも最新になる。
 
-```yaml
-jobs:
-  leaks:
-    uses: AiraCometes/ci-shared/.github/workflows/leaks.yml@main
-```
+1. PR と main で流れる workflow に、次のジョブを足し、branch protection で必須にする。
+
+   ```yaml
+   jobs:
+     leaks:
+       uses: AiraCometes/ci-shared/.github/workflows/leaks.yml@main
+   ```
+
+2. main 以外のブランチへの push で流れる workflow を、別のファイルで足す。手元のフックを通らずに GitHub に届いたコミット（フックの無い所からの push や、GitHub の API で書いたもの）を、PR を待たずに見つける。ジョブの名前を 1 と分けるのは、同じコミットに同じ名前のチェックが2つ付くと、必須のチェックがどちらを見るか決まらないため。
+
+   ```yaml
+   name: branch-leaks
+   on:
+     push:
+       branches-ignore: [main]
+   permissions:
+     contents: read
+   jobs:
+     branch-leaks:
+       uses: AiraCometes/ci-shared/.github/workflows/leaks.yml@main
+   ```
+
+### パブリックリポジトリ
+
+手元のフックに加えて、GitHub の push protection と、汎用パターン（秘密鍵や接続文字列）の検出を有効にする。GitHub は、届いたコミットを受け入れる前に調べる（`git push`、画面からのコミット、REST API の contents と blobs）。ただし調べるのは GitHub が知っている種類の鍵だけで、エージェントのログインファイルのトークンや Exa・Context7 のキーは入っていない。また、Contents の書き込み権限があれば、API で止めを外せる。
+
+### 見つかったとき
+
+1. まず鍵やトークンを作り直し、古いものを無効にする。履歴を書き換えても、届いた時点で写しが残りうる。
+2. それから履歴を書き換えて force push する。PR の参照（`refs/pull/*`）は書き換えても残り、消すには GitHub Support に頼む必要がある。
 
 ### 版を上げる
 

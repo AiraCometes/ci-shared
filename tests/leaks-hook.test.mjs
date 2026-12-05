@@ -1,0 +1,242 @@
+// Checks the leak check in leaks/: the hooks in leaks/gitconfig, which /etc/gitconfig carries so that
+// every repository on a machine runs them, and the leaks-hook script, with Betterleaks and leaks.toml
+// beside it. The shared CI runs the same script over each repository's whole history.
+// Each test builds a throwaway repository that reads the gitconfig as its system config, with the
+// installed paths pointed at a temporary copy. Secrets are generated at run time.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const INSTALLED = "/usr/local/libexec/leaks-hook";
+const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+function chars(length) {
+  return Array.from(randomBytes(length), (b) => ALNUM[b % ALNUM.length]).join("");
+}
+
+const token = () => `github_pat_${chars(22)}_${chars(59)}`;
+
+// A repository whose system config is leaks/gitconfig, and a bare remote to push to.
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "leaks-hook-"));
+  const lib = join(dir, "lib");
+  mkdirSync(lib);
+  copyFileSync(join(ROOT, "leaks/leaks-hook"), join(lib, "leaks-hook"));
+  chmodSync(join(lib, "leaks-hook"), 0o755);
+  copyFileSync(join(ROOT, "leaks/leaks.toml"), join(lib, "leaks.toml"));
+  const betterleaks = execFileSync("sh", ["-c", "command -v betterleaks"], { encoding: "utf8" }).trim();
+  symlinkSync(betterleaks, join(lib, "betterleaks"));
+  const system = join(dir, "gitconfig");
+  writeFileSync(system, readFileSync(join(ROOT, "leaks/gitconfig"), "utf8").replaceAll(INSTALLED, lib));
+
+  const env = {
+    ...process.env,
+    GIT_CONFIG_SYSTEM: system,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const work = join(dir, "work");
+  const git = (...args) => spawnSync("git", args, { cwd: work, env, encoding: "utf8" });
+  execFileSync("git", ["init", "-q", "--bare", join(dir, "remote.git")], { env });
+  execFileSync("git", ["init", "-q", "-b", "main", work], { env });
+  assert.equal(git("remote", "add", "origin", join(dir, "remote.git")).status, 0);
+  const write = (name, text) => writeFileSync(join(work, name), text);
+  const commits = () => Number(git("rev-list", "--count", "--all").stdout.trim() || 0);
+  const remoteRev = (ref) =>
+    spawnSync("git", ["rev-parse", "--verify", "-q", ref], { cwd: join(dir, "remote.git"), env, encoding: "utf8" }).stdout.trim();
+  const remoteHas = (ref) => remoteRev(ref) !== "";
+  // A commit made with the leak hooks switched off, so the push is the only check left.
+  const commitUnchecked = (message) =>
+    git("-c", "hook.leaks-pre-commit.enabled=false", "-c", "hook.leaks-commit-msg.enabled=false", "commit", "-qm", message);
+  write("README", "hello\n");
+  git("add", "README");
+  assert.equal(git("commit", "-qm", "first").status, 0, "a clean first commit goes through");
+  return { dir, git, write, commits, remoteRev, remoteHas, commitUnchecked, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+function withRepo(fn) {
+  return () => {
+    const repo = setup();
+    try {
+      fn(repo);
+    } finally {
+      repo.cleanup();
+    }
+  };
+}
+
+function assertStopped(result) {
+  assert.notEqual(result.status, 0, `expected the leak check to stop it:\n${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /github-fine-grained-pat/, "the finding names the rule");
+  assert.doesNotMatch(result.stdout + result.stderr, /github_pat_[A-Za-z0-9]{10}/, "the finding is redacted");
+}
+
+test(
+  "a clean commit and push go through",
+  withRepo(({ git, write, remoteHas }) => {
+    write("notes.txt", "nothing secret\n");
+    git("add", "notes.txt");
+    assert.equal(git("commit", "-qm", "notes").status, 0);
+    assert.equal(git("push", "-q", "origin", "main").status, 0);
+    assert.ok(remoteHas("refs/heads/main"));
+  }),
+);
+
+test(
+  "a staged secret stops the commit",
+  withRepo(({ git, write, commits }) => {
+    const before = commits();
+    write("settings.txt", `GH_TOKEN=${token()}\n`);
+    git("add", "settings.txt");
+    assertStopped(git("commit", "-qm", "env"));
+    assert.equal(commits(), before);
+  }),
+);
+
+test(
+  "a secret in the commit message stops the commit",
+  withRepo(({ git, write, commits }) => {
+    const before = commits();
+    write("notes.txt", "nothing secret\n");
+    git("add", "notes.txt");
+    assertStopped(git("commit", "-qm", `use GH_TOKEN=${token()}`));
+    assert.equal(commits(), before);
+  }),
+);
+
+test(
+  "the repository cannot allow a secret: gitleaks:allow, .gitleaksignore, its own config, or the environment",
+  withRepo(({ dir, git, write, commits }) => {
+    const before = commits();
+    write(".gitleaks.toml", "[allowlist]\npaths = ['''.*''']\n");
+    write(".betterleaks.toml", "[allowlist]\npaths = ['''.*''']\n");
+    write(".gitleaksignore", "secret.txt:github-fine-grained-pat:1\n");
+    write("secret.txt", `GH_TOKEN=${token()} # gitleaks:allow betterleaks:allow\n`);
+    writeFileSync(join(dir, "allow-all.toml"), "[allowlist]\npaths = ['''.*''']\n");
+    git("add", ".");
+    const result = spawnSync("git", ["commit", "-qm", "allowed?"], {
+      cwd: join(dir, "work"),
+      env: {
+        ...process.env,
+        GIT_CONFIG_SYSTEM: join(dir, "gitconfig"),
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+        BETTERLEAKS_CONFIG: join(dir, "allow-all.toml"),
+        GITLEAKS_CONFIG: join(dir, "allow-all.toml"),
+      },
+      encoding: "utf8",
+    });
+    assertStopped(result);
+    assert.equal(commits(), before);
+  }),
+);
+
+test(
+  "core.hooksPath does not switch the leak check off",
+  withRepo(({ git, write, commits }) => {
+    const before = commits();
+    git("config", "core.hooksPath", "/nonexistent");
+    write("settings.txt", `GH_TOKEN=${token()}\n`);
+    git("add", "settings.txt");
+    assertStopped(git("commit", "-qm", "env"));
+    assert.equal(commits(), before);
+  }),
+);
+
+test(
+  "a pushed commit with a secret in its files stops the push",
+  withRepo(({ git, write, remoteHas, commitUnchecked }) => {
+    write("settings.txt", `GH_TOKEN=${token()}\n`);
+    git("add", "settings.txt");
+    assert.equal(commitUnchecked("env").status, 0);
+    assertStopped(git("push", "-q", "origin", "main"));
+    assert.ok(!remoteHas("refs/heads/main"));
+  }),
+);
+
+test(
+  "a pushed commit with a secret in its message stops the push",
+  withRepo(({ git, write, remoteRev, commitUnchecked }) => {
+    assert.equal(git("push", "-q", "origin", "main").status, 0);
+    write("notes.txt", "nothing secret\n");
+    git("add", "notes.txt");
+    assert.equal(commitUnchecked(`use GH_TOKEN=${token()}`).status, 0);
+    assertStopped(git("push", "-q", "origin", "main"));
+    assert.equal(remoteRev("refs/heads/main"), git("rev-parse", "main~1").stdout.trim(), "the remote keeps only the clean commit");
+  }),
+);
+
+test(
+  "pushing a new branch of clean commits and deleting a branch go through",
+  withRepo(({ git, remoteHas }) => {
+    assert.equal(git("push", "-q", "origin", "main").status, 0);
+    assert.equal(git("push", "-q", "origin", "main:refs/heads/topic").status, 0);
+    assert.ok(remoteHas("refs/heads/topic"));
+    assert.equal(git("push", "-q", "origin", ":refs/heads/topic").status, 0);
+    assert.ok(!remoteHas("refs/heads/topic"));
+  }),
+);
+
+test(
+  "a mise tool pinned to latest is not a password",
+  withRepo(({ git, write }) => {
+    write("mise.toml", '[tools]\n"1password" = "latest"\n');
+    git("add", "mise.toml");
+    const result = git("commit", "-qm", "tools");
+    assert.equal(result.status, 0, result.stderr);
+  }),
+);
+
+// The shared CI workflow scans each repository's whole history with the same script (`leaks-hook history`).
+function history({ dir }) {
+  return spawnSync(join(dir, "lib/leaks-hook"), ["history"], {
+    cwd: join(dir, "work"),
+    env: { ...process.env, GIT_CONFIG_SYSTEM: join(dir, "gitconfig"), GIT_CONFIG_GLOBAL: "/dev/null" },
+    encoding: "utf8",
+  });
+}
+
+test(
+  "the history scan passes a clean history",
+  withRepo((repo) => {
+    const result = history(repo);
+    assert.equal(result.status, 0, result.stderr);
+  }),
+);
+
+test(
+  "the history scan finds a secret that a later commit removed, despite the repository's .gitleaksignore",
+  withRepo((repo) => {
+    const { git, write, commitUnchecked } = repo;
+    write("settings.txt", `GH_TOKEN=${token()}\n`);
+    git("add", "settings.txt");
+    assert.equal(commitUnchecked("settings").status, 0);
+    git("rm", "-q", "settings.txt");
+    write(".gitleaksignore", "settings.txt:github-fine-grained-pat:1\n");
+    git("add", ".gitleaksignore");
+    assert.equal(git("commit", "-qm", "remove").status, 0);
+    assertStopped(history(repo));
+  }),
+);
+
+test(
+  "the history scan finds a secret in an old commit message",
+  withRepo((repo) => {
+    const { git, write, commitUnchecked } = repo;
+    write("notes.txt", "nothing secret\n");
+    git("add", "notes.txt");
+    assert.equal(commitUnchecked(`use GH_TOKEN=${token()}`).status, 0);
+    assertStopped(history(repo));
+  }),
+);

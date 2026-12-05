@@ -99,6 +99,19 @@ regex = '''(?i)/pair#token=([23456789A-HJ-NP-Z]{12})\b'''
 secretGroup = 1
 keywords = ["pair#token="]
 
+# generic-password also reads the type of a Rust parameter or field named like a password as its
+# value (byte slices, optionally in Option, in kura's encryption code), and a variable passed on with
+# the `?` operator. Only byte and string types and a bare identifier with `?` are allowed, so a value
+# that merely contains `&` or `str` is still caught.
+[[allowlists]]
+description = "Rust byte and string types, and identifiers passed on with ?"
+targetRules = ["generic-password"]
+regexTarget = "secret"
+regexes = [
+  '''^(Option<)?&?(mut )?(\[u8\]|\[u8; *\d+\]|str|String|Vec<u8>)>?\)?$''',
+  '''^[A-Za-z_]+\?$''',
+]
+
 # Betterleaks' generic-password rule reads `"1password" = "latest"` in a mise config, and
 # `'@inquirer/password': 5.3.1` in a lockfile, as passwords. A version selector is never a credential.
 # The version form needs a dot and allows only the usual prerelease names, so a password that merely

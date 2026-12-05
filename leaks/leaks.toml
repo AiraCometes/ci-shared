@@ -99,10 +99,15 @@ regex = '''(?i)/pair#token=([23456789A-HJ-NP-Z]{12})\b'''
 secretGroup = 1
 keywords = ["pair#token="]
 
-# Betterleaks' generic-password rule reads `"1password" = "latest"` in a mise config as a password.
-# A version selector is never a credential.
+# Betterleaks' generic-password rule reads `"1password" = "latest"` in a mise config, and
+# `'@inquirer/password': 5.3.1` in a lockfile, as passwords. A version selector is never a credential.
+# The version form needs a dot and allows only the usual prerelease names, so a password that merely
+# starts like a version (`5.3.1-Zq8v...`) is still caught.
 [[allowlists]]
-description = "Version selectors in tool configs"
+description = "Version selectors in tool configs and lockfiles"
 targetRules = ["generic-password"]
 regexTarget = "secret"
-regexes = ['''^latest$''']
+regexes = [
+  '''^latest$''',
+  '''^[~^]?v?\d+(\.\d+){1,3}(-(alpha|beta|rc|pre|dev|next|canary)(\.?\d+)?)?$''',
+]

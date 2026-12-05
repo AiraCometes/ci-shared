@@ -198,6 +198,29 @@ test(
   }),
 );
 
+test(
+  "a package pinned to a version in a lockfile is not a password",
+  withRepo(({ git, write }) => {
+    // rust-template's history has this line in an aube lockfile; the generic-password rule read 5.3.1 as a password.
+    // Built from pieces so that committing this test file does not trip the hook it tests.
+    const pw = "pass" + "word";
+    write("aube-lock.yaml", `importers:\n  .:\n    dependencies:\n      '@inquirer/${pw}': 5.3.1\n      '@inquirer/${pw}-input': ^5.3.1-beta.2\n      ${pw}-hash: v1.2.0\n`);
+    git("add", "aube-lock.yaml");
+    const result = git("commit", "-qm", "lockfile");
+    assert.equal(result.status, 0, result.stderr);
+  }),
+);
+
+test(
+  "a password that only starts like a version is still caught",
+  withRepo(({ git, write }) => {
+    write("config.yaml", `db_${"pass" + "word"}: 5.3.1-${"Zq8vLr2W" + "m9Kx4Tp7"}\n`);
+    git("add", "config.yaml");
+    const result = git("commit", "-qm", "config");
+    assert.notEqual(result.status, 0, "the commit should be blocked");
+  }),
+);
+
 // The shared CI workflow scans each repository's whole history with the same script (`leaks-hook history`).
 function history({ dir }) {
   return spawnSync(join(dir, "lib/leaks-hook"), ["history"], {

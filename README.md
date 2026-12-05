@@ -1,12 +1,71 @@
-# woodpecker-config
+# ci-shared
 
-AiraCometes のリポジトリが Woodpecker CI で使う共通の部品。
+AiraCometes のリポジトリが共通で使う、漏れの検査と CI の部品。元の名前は woodpecker-config で、古い名前の URL もそのまま読める。
 
 | ファイル | 使う所 | すること |
 | --- | --- | --- |
-| `cache.sh` | CI の step | 依存とツールのキャッシュ |
-| `notify.sh` | CI の step | 夜の cron が落ちたら、そのリポジトリに Issue を作る |
+| `leaks/` | 各 WSL ディストロ、GitHub Actions | 鍵がコミット・push・履歴に入っていないかを調べる |
+| `cache.sh` | Woodpecker の step | 依存とツールのキャッシュ |
+| `notify.sh` | Woodpecker の step | 夜の cron が落ちたら、そのリポジトリに Issue を作る |
 | `ci-times.sh` | 手元 | パイプラインの段ごとの時間、エージェントを待った時間、その間に流れたほかのリポジトリ |
+
+## leaks/
+
+Betterleaks と `leaks/leaks.toml` の規則で、鍵を GitHub に届く前に止める。調べる所は2つある。
+
+- **手元**: `/etc/gitconfig` から入れたフックが、どのリポジトリでも、コミットの前（ステージした差分）・コミットメッセージ・push の前（送るコミット）に調べる。設定のフックなので、リポジトリの `core.hooksPath` や hk には置き換えられない。
+- **CI**: 共有の workflow が、リポジトリの履歴全体を調べる。手元で止める前に GitHub に届いたものを、main に入れない。
+
+どちらも、リポジトリ側の `.gitleaks.toml`・`.gitleaksignore`・`gitleaks:allow` や環境変数では、見逃させられない（`leaks/leaks-hook` の頭に、どう防いでいるかを書いた）。
+
+### 入れ方（各 WSL ディストロ）
+
+この写しで、次の1行を流す。フック・規則・決めた版の Betterleaks（sha256 を確かめる）が root の持つ `/usr/local/libexec/leaks-hook/` に入り、`/etc/gitconfig` にそれを読む `include` が1行だけ足される。
+
+```bash
+sudo leaks/install.sh /usr/local/libexec/leaks-hook /etc/gitconfig
+```
+
+新しくするときは、この写しを pull して同じ1行を流す。
+
+### 使い方（GitHub Actions）
+
+各リポジトリに2つ足す。どちらも毎回このリポジトリの main を使うので、規則と Betterleaks はいつも最新になる。
+
+1. PR と main で流れる workflow に、次のジョブを足し、branch protection で必須にする。
+
+   ```yaml
+   jobs:
+     leaks:
+       uses: AiraCometes/ci-shared/.github/workflows/leaks.yml@main
+   ```
+
+2. main 以外のブランチへの push で流れる workflow を、別のファイルで足す。手元のフックを通らずに GitHub に届いたコミット（フックの無い所からの push や、GitHub の API で書いたもの）を、PR を待たずに見つける。ジョブの名前を 1 と分けるのは、同じコミットに同じ名前のチェックが2つ付くと、必須のチェックがどちらを見るか決まらないため。
+
+   ```yaml
+   name: branch-leaks
+   on:
+     push:
+       branches-ignore: [main]
+   permissions:
+     contents: read
+   jobs:
+     branch-leaks:
+       uses: AiraCometes/ci-shared/.github/workflows/leaks.yml@main
+   ```
+
+### パブリックリポジトリ
+
+手元のフックに加えて、GitHub の push protection を有効にしておく。個人アカウントのリポジトリでは、汎用パターン（秘密鍵や接続文字列）の検出と自分で足すパターンは使えない（設定の画面に出ず、API で有効にしても無効のまま）。GitHub は、届いたコミットを受け入れる前に調べる（`git push`、画面からのコミット、REST API の contents と blobs）。ただし調べるのは GitHub が知っている種類の鍵だけで、エージェントのログインファイルのトークンや Exa・Context7 のキーは入っていない。また、Contents の書き込み権限があれば、API で止めを外せる。
+
+### 見つかったとき
+
+1. まず鍵やトークンを作り直し、古いものを無効にする。履歴を書き換えても、届いた時点で写しが残りうる。
+2. それから履歴を書き換えて force push する。PR の参照（`refs/pull/*`）は書き換えても残り、消すには GitHub Support に頼む必要がある。
+
+### 版を上げる
+
+Betterleaks の版と sha256 は `leaks/install.sh` に、テストで使う版は `mise.toml` に書く（ずれるとテストが落ちる）。sha256 はリリースの `checksums.txt` から取る。
 
 ## cache.sh
 
@@ -44,7 +103,7 @@ steps:
   - name: restore
     # …
     commands:
-      - curl -fsSL https://raw.githubusercontent.com/AiraCometes/woodpecker-config/<SHA>/cache.sh -o /woodpecker/cache.sh
+      - curl -fsSL https://raw.githubusercontent.com/AiraCometes/ci-shared/<SHA>/cache.sh -o /woodpecker/cache.sh
       - echo "<sha256>  /woodpecker/cache.sh" | sha256sum -c
       - bash /woodpecker/cache.sh restore cargo /woodpecker/cargo/registry latest Cargo.lock
 
@@ -94,7 +153,7 @@ manual）に入れて渡す。`notify.sh` はトークンをヘッダーのフ�
       - event: cron
         status: [failure]
     commands:
-      - curl -fsSL https://raw.githubusercontent.com/AiraCometes/woodpecker-config/<SHA>/notify.sh -o /tmp/notify.sh
+      - curl -fsSL https://raw.githubusercontent.com/AiraCometes/ci-shared/<SHA>/notify.sh -o /tmp/notify.sh
       - echo "<sha256>  /tmp/notify.sh" | sha256sum -c
       - bash /tmp/notify.sh
 ```
@@ -112,7 +171,7 @@ GitHub は手動実行の結果もそのコミットのチェックとして付�
 
 ```bash
 git push origin HEAD:refs/heads/selftest/notify
-cd /tmp && woodpecker-cli pipeline create --branch selftest/notify --var NOTIFY_SELFTEST=1 AiraCometes/woodpecker-config
+cd /tmp && woodpecker-cli pipeline create --branch selftest/notify --var NOTIFY_SELFTEST=1 AiraCometes/ci-shared
 git push origin --delete selftest/notify  # 確かめたら消す
 ```
 
@@ -143,6 +202,7 @@ woodpecker-cli は今いるフォルダーの `.env` を読もうとするので
 ## 確かめ方
 
 ```bash
-shellcheck -S warning cache.sh notify.sh ci-times.sh tests/*.bats
+shellcheck -S warning cache.sh notify.sh ci-times.sh tests/*.bats leaks/leaks-hook leaks/install.sh
 bats tests
+mise run test  # leaks/（Betterleaks をダウンロードするので、ネットワークが要る）
 ```

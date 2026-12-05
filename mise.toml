@@ -1,0 +1,9 @@
+# Tools for the tests of leaks/ (`mise run test`), here and in CI.
+[tools]
+node = "26.13.1"
+# Keep in step with BETTERLEAKS_VERSION in leaks/install.sh (tests/leaks-pins.test.mjs checks it).
+"aqua:betterleaks/betterleaks" = "1.10.1"
+
+[tasks.test]
+description = "Run the tests of the leak check"
+run = "node --test tests/"

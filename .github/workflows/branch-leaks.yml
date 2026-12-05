@@ -1,0 +1,23 @@
+# The leak check on every push to a branch other than main, from this commit's leaks/.
+# A commit can reach GitHub without the system Git hooks (pushed from a machine without them, or
+# written through the GitHub API), and test.yml only runs once a pull request exists. This run finds
+# such a commit as soon as it lands. main and pull requests are checked by test.yml, whose job names
+# are the required checks, so this job has its own name.
+name: branch-leaks
+
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  branch-leaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./leaks
